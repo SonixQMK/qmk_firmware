@@ -1,42 +1,101 @@
 // Copyright 2024 1Conan (@1Conan) <me@1conan.com>
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#pragma once
+
+#include <stdbool.h>
+#include <stdint.h>
+
 #include "report.h"
 
-#pragma once
+/** Bluetooth device name given to the module: pushed in a set-name frame
+ *  at boot and answered to its name query; override with
+ *  -DITON_BT_DEVICE_NAME='"..."'. */
+#ifndef ITON_BT_DEVICE_NAME
+#    define ITON_BT_DEVICE_NAME "SonixQMK Keyboard"
+#endif
+
+/** Command-head scheme: the frame-head numbering of the ITON module
+ *  firmware edition this build speaks. Payload bytes are scheme-invariant
+ *  — only the frame heads move between editions. The default is V1.8:
+ *  no known hardware speaks V1.9 and the protocol has no version-query
+ *  command (ITON.md §5.3). Override like ITON_BT_DEVICE_NAME —
+ *  config.h or OPT_DEFS += -DITON_BT_CMD_SCHEME=ITON_BT_SCHEME_V19 in
+ *  rules.mk. */
+
+/* One constant per ITON firmware edition that changes the frame-head
+ * numbering; the value is the edition number. */
+#define ITON_BT_SCHEME_V18 18 /* Chinese edition: heads 0xA1…0xB6 */
+#define ITON_BT_SCHEME_V19 19 /* English edition: heads 0x51…0x66 */
+
+#ifndef ITON_BT_CMD_SCHEME
+#    define ITON_BT_CMD_SCHEME ITON_BT_SCHEME_V18
+#endif
+
+/* Frame-head table for the selected scheme. Supporting a future edition
+ * means adding one ITON_BT_SCHEME_* constant and one table below —
+ * nothing in the driver itself changes. Note ITON_HEAD_MODE_REPLY: under
+ * V1.8 it is numerically distinct from the control_usb sub-byte; under
+ * V1.9 the two collide (0x58) — different frame positions, so no
+ * ambiguity, but worth knowing when reading logic captures. */
+#if ITON_BT_CMD_SCHEME == ITON_BT_SCHEME_V18
+#    define ITON_HEAD_REPORT_HID 0xA1
+#    define ITON_HEAD_REPORT_NKRO 0xA2
+#    define ITON_HEAD_REPORT_CONSUMER 0xA3
+#    define ITON_HEAD_REPORT_SYSTEM 0xA4
+#    define ITON_HEAD_CONTROL 0xA6
+#    define ITON_HEAD_SET_NAME 0xA7
+#    define ITON_HEAD_LED_STATE 0xB1
+#    define ITON_HEAD_NOTIFICATION 0xB6
+#    define ITON_HEAD_MODE_REPLY 0xA8
+#elif ITON_BT_CMD_SCHEME == ITON_BT_SCHEME_V19
+#    define ITON_HEAD_REPORT_HID 0x51
+#    define ITON_HEAD_REPORT_NKRO 0x52
+#    define ITON_HEAD_REPORT_CONSUMER 0x53
+#    define ITON_HEAD_REPORT_SYSTEM 0x54
+#    define ITON_HEAD_CONTROL 0x56
+#    define ITON_HEAD_SET_NAME 0x57
+#    define ITON_HEAD_LED_STATE 0x61
+#    define ITON_HEAD_NOTIFICATION 0x66
+#    define ITON_HEAD_MODE_REPLY 0x58
+#else
+#    error "ITON_BT_CMD_SCHEME: unsupported scheme — add an ITON_BT_SCHEME_* constant and a head table above"
+#endif
+
+/** Keyboard report shape the module expects ([SPEC §2.1]). The full HID
+ *  report is mods + reserved + six key octets; the single-key NKRO delta
+ *  fallback encodes one keycode (0…127) as a bit in a 128-key bitmap. */
+#define ITON_BT_HID_REPORT_LEN 8                               // mods + reserved + keys[0..5]
+#define ITON_BT_NKRO_MAX_KEYCODE 128                           // keycodes 0…127 fit the bitmap
+#define ITON_BT_NKRO_BITMAP_LEN (ITON_BT_NKRO_MAX_KEYCODE / 8) // 16 octets
+
+/** Bluetooth host slots the module supports ([SPEC §2.1]: hosts 1-6). */
+#define ITON_BT_MAX_PROFILE 5 // 0-based; spec allows 0-5 (hosts 1-6)
 
 /**
  * Driver Structures
  */
 enum iton_bt_cmd {
     // mcu to iton
-    report_hid      = 0xA1,
-    report_nkro     = 0xA2,
-    report_consumer = 0xA3,
-    report_system   = 0xA4,
-    report_fn       = 0xA5,
-    control         = 0xA6,
-    set_name        = 0xA7,
-    set_alarm_volt  = 0xA8,
+    report_hid      = ITON_HEAD_REPORT_HID,
+    report_nkro     = ITON_HEAD_REPORT_NKRO,
+    report_consumer = ITON_HEAD_REPORT_CONSUMER,
+    report_system   = ITON_HEAD_REPORT_SYSTEM,
+    control         = ITON_HEAD_CONTROL,
+    set_name        = ITON_HEAD_SET_NAME,
+    mode_reply      = ITON_HEAD_MODE_REPLY,
 
     // iton to mcu
-    led_state    = 0xB1,
-    notification = 0xB6,
+    led_state    = ITON_HEAD_LED_STATE,
+    notification = ITON_HEAD_NOTIFICATION,
 };
 
 enum iton_bt_control_cmd {
-    control_power = 0x25,
-    control_usb   = 0x58,
-    control_bt    = 0x51,
-    control_pins  = 0x52,
+    control_usb = 0x58,
+    control_bt  = 0x51,
 };
 
 enum iton_bt_control_param {
-    // control_power
-    sleep_idle_10m = 0x01,
-    sleep_idle_20m = 0x02,
-    sleep_idle_30m = 0x03,
-
     // control_usb
     mode_usb = 0x01,
 
@@ -45,21 +104,19 @@ enum iton_bt_control_param {
     reset_pairing  = 0x70,
     enter_pairing  = 0x89,
     switch_profile = 0x81, // + 0-5 profiles
-    os_mac         = 0x74,
-    os_win         = 0x75,
-
-    connect_ack    = 0x50,
-    disconnect_ack = 0x51,
-    wake_ack       = 0x60,
-    unknown_ack    = 0x52,
-
-    query_voltage       = 0x66,
-    query_battery_level = 0x61,
-
-    disable_sleep = 0x65,
-    enable_sleep  = 0x68,
 };
 
+/** Module-specific system-control codes for the system report head
+ *  (ITON_HEAD_REPORT_SYSTEM: 0xA4 under V1.8, 0x54 under V1.9) ([SPEC §2.1]). */
+enum iton_bt_system_cmd {
+    sys_cmd_power_down = 0xA8,
+    sys_cmd_sleep      = 0xA9,
+    sys_cmd_wake_up    = 0xAA,
+};
+
+/** Notification category byte ([SPEC §2.2]). The same category byte also
+ *  prefixes the MCU's working-mode reply (§2.3): `0xA8 0x5A <mode>` under
+ *  V1.8, `0x58 0x5A <mode>` under V1.9 — the category is scheme-invariant. */
 enum iton_bt_notification_type {
     notif_battery   = 0x5A,
     notif_bluetooth = 0x51,
@@ -71,36 +128,30 @@ enum iton_bt_notification_param {
     batt_exit_low_battery_mode = 0x0A,
     batt_low_power_shutdown    = 0x07,
 
-    batt_above_70      = 0x04,
-    batt_between_30_70 = 0x02,
-    batt_below_30      = 0x01,
-
-    query_working_mode = 0xA0,
-    query_bt_name      = 0xA1,
-
-    // Wake from batt_low_power_shutdown
-    batt_wake_mcu = 0x0B,
-
-    batt_unknown = 0x08,
-
     // notif_bluetooth
     bt_connection_success = 0x76,
     bt_entered_pairing    = 0x77,
-    bt_disconected        = 0x78,
+    bt_disconnected       = 0x78,
     bt_enters_connection  = 0x79,
+
+    // [SPEC §2.3] query commands (module -> MCU)
+    query_working_mode = 0xA0,
+    query_bt_name      = 0xA1,
+};
+
+/** MCU working mode as answered to the module's query ([SPEC §2.3]). */
+enum iton_bt_mode {
+    working_mode_usb = 0, // USB
+    working_mode_bt  = 1, // Bluetooth
 };
 
 /**
  * Exported Variables
+ *
+ * Written from ISR context, read from thread context.
  */
-#ifdef ITON_BT_ENABLE_LED_STATE
-uint8_t iton_bt_led_state;
-#endif
-bool iton_bt_is_connected;
-
-/**
- * Driver Callbacks
- */
+extern volatile uint8_t iton_bt_led_state;
+extern volatile bool    iton_bt_is_connected;
 
 /**
  * Driver Callbacks
@@ -108,42 +159,47 @@ bool iton_bt_is_connected;
 void iton_bt_battery_voltage_low(void);
 void iton_bt_battery_exit_low_battery_mode(void);
 void iton_bt_battery_low_power_shutdown(void);
-void iton_bt_battery_level(uint8_t level);
 
 void iton_bt_connection_successful(void);
 void iton_bt_entered_pairing(void);
 void iton_bt_disconnected(void);
 void iton_bt_enters_connection_state(void);
+/** The module reported new lock state (LED-state frame: head
+ *  ITON_HEAD_LED_STATE — 0xB1 under V1.8, 0x61 under V1.9); the octet is
+ *  in iton_bt_led_state. */
+void iton_bt_led_state_changed(void);
 
 /**
  * Driver Functions
  */
 void iton_bt_init(void);
-void iton_bt_send(uint8_t cmd, uint8_t *data, uint8_t len);
-void iton_bt_send2(uint8_t cmd, uint8_t b1, uint8_t b2);
-void iton_bt_send_ack(uint8_t b1, uint8_t b2);
 
-void iton_bt_send_fn(bool pressed);
+/** Run the driver's async TX state machine and dispatch queued module
+ *  events. Call once per main-loop pass (QMK does, from keyboard_task()).
+ *  Every sender below only fills a queue slot and returns; this is where
+ *  frames actually reach the bus, and it never blocks on the module. */
+void iton_bt_task(void);
+
+/** Control commands ([SPEC §2.1]; control-frame head ITON_HEAD_CONTROL —
+ *  0xA6 under V1.8, 0x56 under V1.9). */
+/** The three control commands below are *queued*, not sent inline: key
+ *  processing (process_record_kb) must never block on the module's bus
+ *  handshake. The queue holds one pending control frame; a newer request
+ *  replaces a pending one. Sent from iton_bt_task(), and dropped when the
+ *  active host leaves Bluetooth (ITON.md §4.1). */
+void iton_bt_switch_profile(uint8_t profile);
+void iton_bt_enter_pairing(void);
+void iton_bt_reset_pairing(void);
+/** Set the working mode answered to the module's query ([SPEC §2.3]); the
+ *  driver keeps it in sync with the active host automatically. */
+void              iton_bt_set_working_mode(enum iton_bt_mode mode);
+enum iton_bt_mode iton_bt_get_working_mode(void);
+
+/** Media/system keys and keyboard reports are queued, not sent inline:
+ *  none of them may block on the module's bus handshake. The driver keeps
+ *  the frames until the module clocks them out, and a keyboard frame that
+ *  is dropped is retried on a backoff ladder; a media key that is dropped
+ *  is re-sent by the next press (ITON.md §4.1). */
 void iton_bt_send_system(uint16_t data);
 void iton_bt_send_consumer(uint16_t data);
 void iton_bt_send_keyboard(report_keyboard_t *report);
-
-/**
- * Driver Macros
- */
-#define iton_bt_control(cmd, param) iton_bt_send2(control, cmd, param)
-#define iton_bt_control_bt(param) iton_bt_control(control_bt, param)
-#define iton_bt_control_usb(param) iton_bt_control(control_usb, param)
-
-#define iton_bt_mode_usb() iton_bt_control_usb(mode_usb)
-#define iton_bt_mode_bt() iton_bt_control_bt(mode_bt)
-#define iton_bt_reset_pairing() iton_bt_control_bt(reset_pairing)
-#define iton_bt_enter_pairing() iton_bt_control_bt(enter_pairing)
-#define iton_bt_switch_profile(x) iton_bt_control_bt(switch_profile + x)
-#define iton_bt_os_mac() iton_bt_control_bt(os_mac)
-#define iton_bt_os_win() iton_bt_control_bt(os_win)
-#define iton_bt_query_voltage() iton_bt_control_bt(query_voltage)
-
-#define iton_bt_query_battery_level() iton_bt_control_bt(query_battery_level)
-#define iton_bt_disable_sleep() iton_bt_control_bt(disable_sleep)
-#define iton_bt_enable_sleep() iton_bt_control_bt(enable_sleep)
