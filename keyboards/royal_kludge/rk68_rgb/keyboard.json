@@ -14,6 +14,7 @@
     "features": {
         "audio": false,
         "backlight": false,
+        "bluetooth": true,
         "bootmagic": true,
         "command": false,
         "console": false,
@@ -22,7 +23,10 @@
         "nkro": true,
         "rgb_matrix": true
     },
-    
+    "bluetooth": {
+        "driver": "iton_bt"
+    },
+
     "debounce": 5,
     "development_board": "sn32f240b_shared_matrix",
     "diode_direction": "COL2ROW",
