@@ -615,7 +615,17 @@ void sn32f2xx_flush(void) {
     }
 }
 
+// Lets keyboard code change a colour before it reaches the driver, e.g. for single colour LEDs that are wired
+// to one channel only. Default: no change.
+__attribute__((weak)) void sn32f2xx_adjust_color_kb(int index, uint8_t *r, uint8_t *g, uint8_t *b) {
+    (void)index;
+    (void)r;
+    (void)g;
+    (void)b;
+}
+
 void sn32f2xx_set_color(int index, uint8_t r, uint8_t g, uint8_t b) {
+    sn32f2xx_adjust_color_kb(index, &r, &g, &b);
     uint8_t color_r = r * SN32F2XX_LED_OUTPUT_LUMINOSITY_R;
     uint8_t color_g = g * SN32F2XX_LED_OUTPUT_LUMINOSITY_G;
     uint8_t color_b = b * SN32F2XX_LED_OUTPUT_LUMINOSITY_B;
