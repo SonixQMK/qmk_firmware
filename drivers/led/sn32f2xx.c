@@ -341,6 +341,13 @@ static void shared_matrix_scan_keys(matrix_row_t current_matrix[], uint8_t curre
 
 #if (SN32F2XX_PWM_DIRECTION == COL2ROW)
 
+// A duty of 255 is longer than the period (255 ticks, TC 0..254) and never matches: the output stays active at
+// the end of the period and leaks into the next phase's row until the counter wraps (dim ghosting).
+// Make every output turn off before the period ends.
+static inline uint32_t sn32f2xx_clamp_duty(uint8_t v) {
+    return v < periodticks - 1 ? v : periodticks - 2;
+}
+
 static void shared_matrix_rgb_disable_output(void) {
     // Disable PWM outputs on column pins
     for (uint8_t y = 0; y < SN32F2XX_RGB_MATRIX_COLS; y++) {
@@ -390,20 +397,21 @@ static void update_pwm_channels(PWMDriver *pwmp) {
         if (led_index >= SN32F2XX_LED_COUNT) continue;
 #    endif // SN32F2XX_PWM_CONTROL
         // Check if we need to enable RGB output
-        if (led_state[led_index].b > 0) enable_pwm_output |= true;
-        if (led_state[led_index].g > 0) enable_pwm_output |= true;
-        if (led_state[led_index].r > 0) enable_pwm_output |= true;
+        // Decide from the row whose pin is driven. With hardware PWM the values are loaded one phase early: in the
+        // G phase current_key_row is already the next row, so a row's green depended on the row below.
+        uint8_t pin_led = g_led_config.matrix_co[current_row / SN32F2XX_RGB_MATRIX_ROW_CHANNELS][current_key_col];
+        if (pin_led < SN32F2XX_LED_COUNT && (led_state[pin_led].r | led_state[pin_led].g | led_state[pin_led].b)) enable_pwm_output = true;
         // Update matching RGB channel PWM configuration
 #    if (SN32F2XX_PWM_CONTROL == HARDWARE_PWM)
         switch (current_row % SN32F2XX_RGB_MATRIX_ROW_CHANNELS) {
             case 0:
-                pwmEnableChannel(pwmp, chan_col_order[current_key_col], led_state[led_index].b);
+                pwmEnableChannel(pwmp, chan_col_order[current_key_col], sn32f2xx_clamp_duty(led_state[led_index].b));
                 break;
             case 1:
-                pwmEnableChannel(pwmp, chan_col_order[current_key_col], led_state[led_index].g);
+                pwmEnableChannel(pwmp, chan_col_order[current_key_col], sn32f2xx_clamp_duty(led_state[led_index].g));
                 break;
             case 2:
-                pwmEnableChannel(pwmp, chan_col_order[current_key_col], led_state[led_index].r);
+                pwmEnableChannel(pwmp, chan_col_order[current_key_col], sn32f2xx_clamp_duty(led_state[led_index].r));
                 break;
             default:;
         }
