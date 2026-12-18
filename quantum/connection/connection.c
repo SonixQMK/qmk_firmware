@@ -54,10 +54,32 @@ void connection_init(void) {
 
 __attribute__((weak)) void connection_host_changed_user(connection_host_t host) {}
 __attribute__((weak)) void connection_host_changed_kb(connection_host_t host) {}
+__attribute__((weak)) void connection_active_host_changed(connection_host_t host) {}
+
+/* Last resolved ("active") host. CONNECTION_HOST_INVALID never matches a
+ * real host, so the first resolution always notifies. */
+static connection_host_t last_active_host = CONNECTION_HOST_INVALID;
+
+static connection_host_t resolve_active_host(void) {
+    if (config.desired_host == CONNECTION_HOST_AUTO) {
+        return connection_auto_detect_host();
+    }
+    return config.desired_host;
+}
+
+static void note_active_host(connection_host_t active) {
+    if (active != last_active_host) {
+        last_active_host = active;
+        connection_active_host_changed(active);
+    }
+}
 
 static void handle_host_changed(void) {
     connection_host_changed_user(config.desired_host);
     connection_host_changed_kb(config.desired_host);
+
+    // The configured host changed; the active host may have changed with it.
+    note_active_host(resolve_active_host());
 
     // TODO: Remove deprecated callback
     set_output_user(config.desired_host);
@@ -134,8 +156,11 @@ connection_host_t connection_auto_detect_host(void) {
 }
 
 connection_host_t connection_get_host(void) {
-    if (config.desired_host == CONNECTION_HOST_AUTO) {
-        return connection_auto_detect_host();
-    }
-    return config.desired_host;
+    connection_host_t active = resolve_active_host();
+
+    // Resolve-and-notify: USB plug/unplug transitions never pass through
+    // the configured-host hooks.
+    note_active_host(active);
+
+    return active;
 }
