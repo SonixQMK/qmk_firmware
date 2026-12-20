@@ -179,7 +179,48 @@ static const uint8_t openrgb_rgb_matrix_effects_indexes[] = {
 };
 static uint8_t raw_hid_buffer[RAW_EPSIZE];
 
+_Static_assert(RAW_EPSIZE >= 8, "OpenRGB responses require at least 8 bytes");
+_Static_assert(sizeof(openrgb_rgb_matrix_effects_indexes) + 2 < RAW_EPSIZE, "OpenRGB modes exceed response capacity");
+
+/* Reports may arrive short through the transport. Never inspect a field until
+ * its bytes are present. Bulk updates intentionally have no response in 0x0D. */
+static bool openrgb_request_valid(const uint8_t *data, uint8_t length) {
+    switch (data[0]) {
+        case OPENRGB_GET_PROTOCOL_VERSION:
+        case OPENRGB_GET_QMK_VERSION:
+        case OPENRGB_GET_DEVICE_INFO:
+        case OPENRGB_GET_MODE_INFO:
+        case OPENRGB_GET_ENABLED_MODES:
+            return true;
+        case OPENRGB_GET_LED_INFO:
+            return length >= 3 && data[2] <= (RAW_EPSIZE - 2) / 7;
+        case OPENRGB_SET_MODE:
+            return length >= 7;
+        case OPENRGB_DIRECT_MODE_SET_SINGLE_LED:
+            return length >= 5;
+        case OPENRGB_DIRECT_MODE_SET_LEDS:
+            return length >= 2 && data[1] <= (length - 2) / 4;
+        default:
+            return false;
+    }
+}
+
 void raw_hid_receive(uint8_t *data, uint8_t length) {
+    if (data == NULL || length == 0 || length > RAW_EPSIZE) {
+        return;
+    }
+
+    memset(raw_hid_buffer, 0, sizeof(raw_hid_buffer));
+    if (!openrgb_request_valid(data, length)) {
+        if (data[0] != OPENRGB_DIRECT_MODE_SET_LEDS) {
+            raw_hid_buffer[0]              = data[0];
+            raw_hid_buffer[RAW_EPSIZE - 2] = OPENRGB_FAILURE;
+            raw_hid_buffer[RAW_EPSIZE - 1] = OPENRGB_END_OF_MESSAGE;
+            raw_hid_send(raw_hid_buffer, RAW_EPSIZE);
+        }
+        return;
+    }
+
     switch (*data) {
         case OPENRGB_GET_PROTOCOL_VERSION:
             openrgb_get_protocol_version();
@@ -273,12 +314,19 @@ void openrgb_get_led_info(uint8_t *data) {
 
     raw_hid_buffer[0] = OPENRGB_GET_LED_INFO;
 
+    if (number_leds > (RAW_EPSIZE - 2) / 7) {
+        raw_hid_buffer[RAW_EPSIZE - 2] = OPENRGB_FAILURE;
+        return;
+    }
+
     for (uint8_t i = 0; i < number_leds; i++) {
-        const uint8_t led_idx  = first_led + i;
-        const uint8_t data_idx = i * 7;
+        const uint16_t led_idx  = (uint16_t)first_led + i;
+        const size_t   data_idx = (size_t)i * 7;
 
         if (led_idx >= DRIVER_LED_TOTAL) {
             raw_hid_buffer[data_idx + 3] = OPENRGB_FAILURE;
+            raw_hid_buffer[data_idx + 7] = KC_NO;
+            continue;
         } else {
             raw_hid_buffer[data_idx + 1] = g_led_config.point[led_idx].x;
             raw_hid_buffer[data_idx + 2] = g_led_config.point[led_idx].y;
@@ -338,7 +386,7 @@ void openrgb_set_mode(uint8_t *data) {
 
     raw_hid_buffer[0] = OPENRGB_SET_MODE;
 
-    if (h > 255 || s > 255 || v > 255 || mode >= RGB_MATRIX_EFFECT_MAX || speed > 255) {
+    if (mode >= RGB_MATRIX_EFFECT_MAX) {
         raw_hid_buffer[RAW_EPSIZE - 2] = OPENRGB_FAILURE;
         return;
     }
@@ -363,7 +411,7 @@ void openrgb_direct_mode_set_single_led(uint8_t *data) {
 
     raw_hid_buffer[0] = OPENRGB_DIRECT_MODE_SET_SINGLE_LED;
 
-    if (led >= DRIVER_LED_TOTAL || r > 255 || g > 255 || b > 255) {
+    if (led >= DRIVER_LED_TOTAL) {
         raw_hid_buffer[RAW_EPSIZE - 2] = OPENRGB_FAILURE;
         return;
     }
@@ -381,12 +429,24 @@ void openrgb_direct_mode_set_single_led(uint8_t *data) {
 void openrgb_direct_mode_set_leds(uint8_t *data) {
     const uint8_t number_leds = data[1];
 
+    if (number_leds > (RAW_EPSIZE - 2) / 4) {
+        return;
+    }
+
+    /* Validate the whole batch before changing any LED. An invalid final
+     * record must not leave a partially applied packet. */
+    for (uint8_t i = 0; i < number_leds; i++) {
+        if (data[2 + (size_t)i * 4] >= DRIVER_LED_TOTAL) {
+            return;
+        }
+    }
+
     for (uint8_t i = 0; i < number_leds; i++) {
 #ifdef OPENRGB_DIRECT_MODE_UNBUFFERED
-        uint8_t *p = data + i * 4 + 2;
+        uint8_t *p = data + (size_t)i * 4 + 2;
         rgb_matrix_set_color(p[0], p[1], p[2], p[3]);
 #else
-        const uint8_t data_idx = i * 4;
+        const size_t data_idx = (size_t)i * 4;
         const uint8_t color_idx = data[data_idx + 2];
 
         g_openrgb_direct_mode_colors[color_idx].r = data[data_idx + 3];
