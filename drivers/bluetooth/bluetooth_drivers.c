@@ -38,6 +38,8 @@ void bluetooth_init(void) {
 void bluetooth_task(void) {
 #if defined(BLUETOOTH_BLUEFRUIT_LE)
     bluefruit_le_task();
+#elif defined(BLUETOOTH_ITON_BT)
+    iton_bt_task();
 #endif
 }
 
@@ -49,6 +51,30 @@ bool bluetooth_is_connected(void) {
 #else
     // TODO: drivers should check if BT is connected here
     return true;
+#endif
+}
+
+uint8_t bluetooth_keyboard_leds(void) {
+#if defined(BLUETOOTH_ITON_BT)
+    // Gate on the connection flag: the module only pushes a lock-state
+    // frame while it is connected, so iton_bt_led_state holds whatever the
+    // last connection left behind once the link drops. Serving that stale
+    // octet would leave the MCU driving Caps/Num/Scroll from a host that is
+    // no longer there — the disconnect notification carries no LED octet
+    // ([SPEC §2.2]) and the spec does not say the module re-sends the state
+    // on the next connect, so the flag is the only reliable "is this fresh"
+    // signal available. host_update_active_driver() calls clear_keyboard()
+    // on a host switch, which resets the MCU-side lock state too, so the
+    // two sides stay consistent across the transition.
+    return iton_bt_is_connected ? iton_bt_led_state : 0;
+#else
+    return 0;
+#endif
+}
+
+void bluetooth_send_system(uint16_t usage) {
+#if defined(BLUETOOTH_ITON_BT)
+    iton_bt_send_system(usage);
 #endif
 }
 

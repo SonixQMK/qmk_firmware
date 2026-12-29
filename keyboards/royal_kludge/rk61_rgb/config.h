@@ -21,3 +21,6 @@
 
 /* Configure the effects:                                              */
 #define RGB_MATRIX_TYPING_HEATMAP_DECREASE_DELAY_MS 50
+
+/* ITON Bluetooth device name (boot-time set-name push and name-query reply). */
+#define ITON_BT_DEVICE_NAME "RK61 RGB"

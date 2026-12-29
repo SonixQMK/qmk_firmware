@@ -48,16 +48,19 @@ void connection_init(void);
 connection_host_t connection_get_host_raw(void);
 
 /**
- * \brief Get current active host.
+ * \brief Resolve the active host from live link state (USB first, then Bluetooth),
+ * ignoring the configured host.
  *
- * \return 'connection_host_t' of the configured host.
+ * \return 'connection_host_t' currently detected; CONNECTION_HOST_NONE if no link is up.
  */
 connection_host_t connection_auto_detect_host(void);
 
 /**
- * \brief Get currently configured host. Resolves 'CONNECTION_HOST_AUTO' using 'connection_auto_detect_host()'.
+ * \brief Get the active host: the configured host, resolving 'CONNECTION_HOST_AUTO'
+ * via 'connection_auto_detect_host()'. Fires 'connection_active_host_changed()'
+ * (de-duplicated) when the resolved host changes.
  *
- * \return 'connection_host_t' of the configured host.
+ * \return 'connection_host_t' of the active host.
  */
 connection_host_t connection_get_host(void);
 
@@ -110,3 +113,17 @@ void connection_host_changed_user(connection_host_t host);
  *
  */
 void connection_host_changed_kb(connection_host_t host);
+
+/**
+ * \brief Hook called when the active (resolved) host changes.
+ *
+ * Unlike connection_host_changed_user()/connection_host_changed_kb(),
+ * which fire only on configured-host changes, this also fires when
+ * auto-detection resolves a different host (e.g. USB plugged in or
+ * unplugged under CONNECTION_HOST_AUTO). De-duplicated: fires only on
+ * an actual change. Runs in main-loop context, never in ISR; keep
+ * implementations lightweight (no blocking calls, no EEPROM/flash).
+ *
+ * \param host The new active host; never CONNECTION_HOST_AUTO.
+ */
+void connection_active_host_changed(connection_host_t host);
