@@ -84,7 +84,7 @@ static uint8_t last_key_col                                = 0;   // key col sca
 static uint8_t led_duty_cycle[SN32F2XX_RGB_MATRIX_ROWS_HW] = {0}; // track the channel duty cycle
 #    endif
 #endif
-#if (DIODE_DIRECTION == ROW2COL)
+#if (DIODE_DIRECTION == ROW2COL) && (SN32F2XX_PWM_DIRECTION == DIODE_DIRECTION)
 static matrix_row_t row_shifter = MATRIX_ROW_SHIFTER;
 #endif
 #if defined(SHARED_MATRIX)
@@ -329,7 +329,7 @@ static void shared_matrix_scan_keys(matrix_row_t current_matrix[], uint8_t curre
             // For each col...
             matrix_row_t row_shifter = MATRIX_ROW_SHIFTER;
             for (uint8_t col_index = 0; col_index < MATRIX_COLS; col_index++, row_shifter <<= 1) {
-                matrix_read_rows_on_col(current_matrix, current_key, row_shifter);
+                matrix_read_rows_on_col(current_matrix, col_index, row_shifter);
             }
 #        endif // SN32F2XX_PWM_DIRECTION
 #    endif     // DIODE_DIRECTION
@@ -340,6 +340,13 @@ static void shared_matrix_scan_keys(matrix_row_t current_matrix[], uint8_t curre
 #endif // SHARED_MATRIX
 
 #if (SN32F2XX_PWM_DIRECTION == COL2ROW)
+
+// A duty of 255 is longer than the period (255 ticks, TC 0..254) and never matches: the output stays active at
+// the end of the period and leaks into the next phase's row until the counter wraps (dim ghosting).
+// Make every output turn off before the period ends.
+static inline uint32_t sn32f2xx_clamp_duty(uint8_t v) {
+    return v < periodticks - 1 ? v : periodticks - 2;
+}
 
 static void shared_matrix_rgb_disable_output(void) {
     // Disable PWM outputs on column pins
@@ -390,20 +397,21 @@ static void update_pwm_channels(PWMDriver *pwmp) {
         if (led_index >= SN32F2XX_LED_COUNT) continue;
 #    endif // SN32F2XX_PWM_CONTROL
         // Check if we need to enable RGB output
-        if (led_state[led_index].b > 0) enable_pwm_output |= true;
-        if (led_state[led_index].g > 0) enable_pwm_output |= true;
-        if (led_state[led_index].r > 0) enable_pwm_output |= true;
+        // Decide from the row whose pin is driven. With hardware PWM the values are loaded one phase early: in the
+        // G phase current_key_row is already the next row, so a row's green depended on the row below.
+        uint8_t pin_led = g_led_config.matrix_co[current_row / SN32F2XX_RGB_MATRIX_ROW_CHANNELS][current_key_col];
+        if (pin_led < SN32F2XX_LED_COUNT && (led_state[pin_led].r | led_state[pin_led].g | led_state[pin_led].b)) enable_pwm_output = true;
         // Update matching RGB channel PWM configuration
 #    if (SN32F2XX_PWM_CONTROL == HARDWARE_PWM)
         switch (current_row % SN32F2XX_RGB_MATRIX_ROW_CHANNELS) {
             case 0:
-                pwmEnableChannel(pwmp, chan_col_order[current_key_col], led_state[led_index].b);
+                pwmEnableChannel(pwmp, chan_col_order[current_key_col], sn32f2xx_clamp_duty(led_state[led_index].b));
                 break;
             case 1:
-                pwmEnableChannel(pwmp, chan_col_order[current_key_col], led_state[led_index].g);
+                pwmEnableChannel(pwmp, chan_col_order[current_key_col], sn32f2xx_clamp_duty(led_state[led_index].g));
                 break;
             case 2:
-                pwmEnableChannel(pwmp, chan_col_order[current_key_col], led_state[led_index].r);
+                pwmEnableChannel(pwmp, chan_col_order[current_key_col], sn32f2xx_clamp_duty(led_state[led_index].r));
                 break;
             default:;
         }
@@ -607,7 +615,17 @@ void sn32f2xx_flush(void) {
     }
 }
 
+// Lets keyboard code change a colour before it reaches the driver, e.g. for single colour LEDs that are wired
+// to one channel only. Default: no change.
+__attribute__((weak)) void sn32f2xx_adjust_color_kb(int index, uint8_t *r, uint8_t *g, uint8_t *b) {
+    (void)index;
+    (void)r;
+    (void)g;
+    (void)b;
+}
+
 void sn32f2xx_set_color(int index, uint8_t r, uint8_t g, uint8_t b) {
+    sn32f2xx_adjust_color_kb(index, &r, &g, &b);
     uint8_t color_r = r * SN32F2XX_LED_OUTPUT_LUMINOSITY_R;
     uint8_t color_g = g * SN32F2XX_LED_OUTPUT_LUMINOSITY_G;
     uint8_t color_b = b * SN32F2XX_LED_OUTPUT_LUMINOSITY_B;
