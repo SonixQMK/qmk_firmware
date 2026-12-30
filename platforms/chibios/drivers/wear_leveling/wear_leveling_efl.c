@@ -158,6 +158,25 @@ bool backing_store_write(uint32_t address, backing_store_int_t value) {
     return flashProgram(flash, offset, sizeof(value), (const uint8_t *)&value) == FLASH_NO_ERROR;
 }
 
+#if defined(QMK_MCU_FAMILY_SN32)
+bool backing_store_write_bulk(uint32_t address, backing_store_int_t *values, size_t item_count) {
+    // Erase-to-one parts need inverted data and program line by line - go through backing_store_write
+    if (flash_erased_is_one) {
+        for (size_t i = 0; i < item_count; ++i) {
+            if (!backing_store_write(address + (i * sizeof(backing_store_int_t)), values[i])) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    uint32_t offset = (base_offset + address);
+    size_t   length = item_count * sizeof(backing_store_int_t);
+    bs_dprintf("Write ");
+    wl_dump(offset, values, length);
+    return flashProgram(flash, offset, length, (const uint8_t *)values) == FLASH_NO_ERROR;
+}
+#endif // defined(QMK_MCU_FAMILY_SN32)
 bool backing_store_lock(void) {
     bs_dprintf("Lock  \n");
     eflStop(&EFLD1);
