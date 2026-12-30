@@ -638,10 +638,17 @@ void sn32f2xx_set_color_all(uint8_t r, uint8_t g, uint8_t b) {
 bool matrix_scan_custom(matrix_row_t current_matrix[]) {
     if (!matrix_scanned) return false; // Nothing to process until we have the matrix scanned
 
-    bool changed = memcmp(raw_matrix, shared_matrix, sizeof(shared_matrix)) != 0;
-    if (changed) memcpy(raw_matrix, shared_matrix, sizeof(shared_matrix));
-
-    matrix_scanned = false;
+    bool changed = false;
+    do {
+        matrix_scanned = false;
+        for (uint8_t row = 0; row < MATRIX_ROWS; row++) {
+            matrix_row_t value = ((volatile matrix_row_t *)shared_matrix)[row];
+            if (raw_matrix[row] != value) {
+                raw_matrix[row] = value;
+                changed         = true;
+            }
+        }
+    } while (matrix_scanned);
 
     return changed;
 }
