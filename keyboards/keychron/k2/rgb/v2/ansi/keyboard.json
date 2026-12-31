@@ -16,18 +16,14 @@
 	"features": {
         "rgb_matrix": true,
         "bootmagic": true,
-        "command": false,
-        "console": false,
         "extrakey": true,
         "mousekey": false,
         "nkro": true,
         "dip_switch": true
     },
-	"debounce": 5,
 	"development_board": "sn32f240b_shared_matrix",
 	"indicators": {
-        "caps_lock": "B9",
-        "on_state": 1
+        "caps_lock": "B9"
     },
    "layouts": {
 		"LAYOUT_ansi": {
