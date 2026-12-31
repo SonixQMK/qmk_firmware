@@ -962,6 +962,8 @@ ifneq ($(findstring SN32F248BF, $(MCU)),)
   MCU_FAMILY = SN32
   MCU_SERIES = SN32F240B
 
+  USE_CHIBIOS_CONTRIB = yes
+
   # Linker script to use
   # - it should exist either in <chibios>/os/common/ports/ARMCMx/compilers/GCC/ld/
   #   or <keyboard_dir>/ld/
